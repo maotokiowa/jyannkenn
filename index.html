@@ -1,0 +1,891 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>視線でじゃんけん！</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            font-family: 'Hiragino Maru Gothic ProN', 'Yu Gothic', sans-serif;
+            background-color: #f4f9f9;
+            margin: 0;
+            padding: 12px;
+            text-align: center;
+            color: #333;
+            overflow: hidden;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* ヘッダー */
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 0 10px;
+            height: 40px;
+        }
+        h1 { color: #2b7a78; margin: 0; font-size: 22px; }
+        .header-btns { display: flex; gap: 8px; }
+        .top-btn {
+            padding: 6px 14px;
+            font-size: 13px;
+            font-weight: bold;
+            background-color: #586e75;
+            color: white;
+            border: none;
+            border-radius: 20px;
+            cursor: pointer;
+        }
+        #pause-btn.active { background-color: #2b7a78; }
+        #pause-btn.paused { background-color: #e67e22; }
+
+        /* スタート画面 */
+        #start-overlay {
+            position: fixed; inset: 0;
+            background: rgba(240, 248, 255, 0.96);
+            z-index: 200;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+        .start-card {
+            background: white;
+            padding: 35px 40px;
+            border-radius: 25px;
+            box-shadow: 0 8px 25px rgba(0,0,0,0.12);
+            max-width: 560px;
+        }
+        #start-btn {
+            font-size: 26px;
+            padding: 16px 50px;
+            background-color: #2b7a78;
+            color: white;
+            border: none;
+            border-radius: 35px;
+            cursor: pointer;
+            font-weight: bold;
+            margin-top: 20px;
+            box-shadow: 0 4px 12px rgba(43,122,120,0.35);
+        }
+
+        /* メイン選択画面 */
+        #game-area {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            position: relative;
+            padding-top: 5px;
+        }
+
+        /* 3択エリア（横一列：左＝グー、真ん中＝チョキ、右＝パー） */
+        #cards-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: stretch;
+            width: 100%;
+            height: 60%;
+            gap: 18px;
+            padding: 6px 10px;
+        }
+
+        .janken-card {
+            flex: 1;
+            height: 100%;
+            background: white;
+            border-radius: 28px;
+            border: 8px solid #ccc;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            position: relative;
+            overflow: hidden;
+            transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.06);
+        }
+
+        #card-rock { border-color: #ffadad; background-color: #fff8f8; }
+        #card-scissors { border-color: #ffd166; background-color: #fffdf5; }
+        #card-paper { border-color: #a0c4ff; background-color: #f7faff; }
+
+        .janken-card.gazing {
+            transform: scale(1.04);
+            box-shadow: 0 0 30px rgba(0,0,0,0.25);
+        }
+        #card-rock.gazing { border-color: #ff2a2a; background-color: #ffe8e8; }
+        #card-scissors.gazing { border-color: #ff9900; background-color: #fff4d4; }
+        #card-paper.gazing { border-color: #0066ff; background-color: #e3f0ff; }
+
+        .hand-img {
+            width: 65%;
+            max-width: 210px;
+            height: 58%;
+            object-fit: contain;
+            position: relative;
+            z-index: 3;
+            pointer-events: none;
+        }
+        .hand-label {
+            font-size: 36px;
+            font-weight: bold;
+            margin-top: 8px;
+            position: relative;
+            z-index: 3;
+        }
+        #card-rock .hand-label { color: #d62828; }
+        #card-scissors .hand-label { color: #d97706; }
+        #card-paper .hand-label { color: #1d4ed8; }
+
+        .dir-hint {
+            font-size: 16px;
+            color: #666;
+            font-weight: bold;
+            position: relative;
+            z-index: 3;
+        }
+
+        /* ゲージ */
+        .progress-bar {
+            position: absolute; bottom: 0; left: 0; width: 100%; height: 0%;
+            opacity: 0.35; transition: height 0.08s linear; z-index: 2;
+        }
+        #card-rock .progress-bar { background-color: #ff3333; }
+        #card-scissors .progress-bar { background-color: #ffaa00; }
+        #card-paper .progress-bar { background-color: #2196f3; }
+
+        /* 下部：カメラ＆調整パネル */
+        #bottom-panel {
+            height: 36%;
+            min-height: 185px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 18px;
+            background: rgba(255, 255, 255, 0.94);
+            border-radius: 20px;
+            padding: 10px 20px;
+            margin: 0 auto;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.08);
+            border: 2px solid #d8e8e8;
+        }
+        body.tv-mode #bottom-panel { display: none; }
+        body.tv-mode #cards-row { height: 92%; }
+
+        #video-box {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 4px;
+        }
+        #status { font-size: 14px; font-weight: bold; color: #2b7a78; }
+        #video-container {
+            width: 160px; height: 120px;
+            border-radius: 12px; overflow: hidden;
+            transform: scaleX(-1); background: #222; border: 2px solid #aaa;
+        }
+        #cam-video { width: 100%; height: 100%; object-fit: cover; }
+
+        /* 横一本の3色視線メーター */
+        #meter-box {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+            width: 220px;
+        }
+        #meter-legend {
+            display: flex;
+            justify-content: space-between;
+            width: 100%;
+            font-size: 11px;
+            font-weight: bold;
+        }
+        #meter-wrap {
+            width: 100%;
+            height: 24px;
+            background: #ffe082; /* 真ん中：チョキの黄色 */
+            border: 2px solid #bbb;
+            border-radius: 12px;
+            position: relative;
+            overflow: hidden;
+        }
+        #zone-rock {
+            position: absolute; left: 0; top: 0; height: 100%; width: 35%;
+            background: #ff8a80; /* 左：グーの赤 */
+        }
+        #zone-paper {
+            position: absolute; right: 0; top: 0; height: 100%; width: 35%;
+            background: #82b1ff; /* 右：パーの青 */
+        }
+        #meter-center {
+            position: absolute; left: 50%; top: 0; width: 2px; height: 100%;
+            background: rgba(0,0,0,0.25);
+        }
+        #meter-dot {
+            position: absolute; top: 50%; left: 50%;
+            width: 18px; height: 18px;
+            background: #2b7a78;
+            border: 2px solid white;
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            transition: left 0.05s linear;
+            box-shadow: 0 1px 4px rgba(0,0,0,0.5);
+            z-index: 5;
+        }
+        .calib-btns { display: flex; gap: 5px; width: 100%; justify-content: center; }
+        #calibrate-btn {
+            padding: 7px 12px; font-size: 12px; font-weight: bold;
+            background: #e67e22; color: white; border: none; border-radius: 14px; cursor: pointer;
+        }
+        .nudge-btn {
+            padding: 7px 8px; font-size: 11px; font-weight: bold;
+            background: #607d8b; color: white; border: none; border-radius: 12px; cursor: pointer;
+        }
+
+        /* 感度＆時間スライダー */
+        #sliders-box {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            font-size: 12px;
+            text-align: left;
+            background: #f8fbfb;
+            padding: 8px 12px;
+            border-radius: 12px;
+            border: 1px solid #e0eded;
+        }
+        .s-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        .s-row span.lbl { width: 125px; font-weight: bold; }
+        .s-row input { width: 105px; }
+
+        /* イラスト変更ボタンエリア */
+        #custom-img-box {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            font-size: 12px;
+        }
+        .img-upload-btn {
+            padding: 5px 10px;
+            background: #2b7a78;
+            color: white;
+            border-radius: 14px;
+            cursor: pointer;
+            font-weight: bold;
+            display: inline-block;
+        }
+        .reset-img-btn {
+            padding: 4px 8px;
+            background: #888;
+            color: white;
+            border: none;
+            border-radius: 12px;
+            cursor: pointer;
+            font-size: 11px;
+        }
+
+        /* 決定時の全画面表示（テレビ画面用ドーン！演出） */
+        #result-screen {
+            display: none;
+            position: fixed;
+            inset: 0;
+            z-index: 150;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+            animation: fadeIn 0.2s ease-out;
+        }
+        #result-screen.res-rock { background: radial-gradient(circle, #fff5f5 0%, #ffcccc 100%); }
+        #result-screen.res-scissors { background: radial-gradient(circle, #fffdf0 0%, #ffe699 100%); }
+        #result-screen.res-paper { background: radial-gradient(circle, #f0f7ff 0%, #cce0ff 100%); }
+
+        @keyframes popIn {
+            0% { transform: scale(0.2) rotate(-8deg); opacity: 0; }
+            70% { transform: scale(1.08) rotate(2deg); opacity: 1; }
+            100% { transform: scale(1) rotate(0deg); opacity: 1; }
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; } to { opacity: 1; }
+        }
+
+        #result-card {
+            background: white;
+            padding: 30px 50px;
+            border-radius: 40px;
+            box-shadow: 0 15px 40px rgba(0,0,0,0.2);
+            border: 12px solid #ff4d4d;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            max-width: 90vw;
+            max-height: 78vh;
+        }
+        #result-img {
+            width: 340px;
+            height: 340px;
+            max-width: 60vw;
+            max-height: 45vh;
+            object-fit: contain;
+        }
+        #result-text {
+            font-size: 72px;
+            font-weight: bold;
+            margin-top: 10px;
+            letter-spacing: 4px;
+        }
+        #retry-btn {
+            margin-top: 22px;
+            font-size: 24px;
+            padding: 14px 42px;
+            background-color: #2b7a78;
+            color: white;
+            border: none;
+            border-radius: 35px;
+            cursor: pointer;
+            font-weight: bold;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.2);
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <h1>✊✌️🖐️ 視線でじゃんけん！</h1>
+        <div class="header-btns">
+            <button class="top-btn active" id="pause-btn">🟢 じゃんけん受付中</button>
+            <button class="top-btn" id="sound-toggle-btn">🔊 音声ON</button>
+            <button class="top-btn" id="tv-mode-btn">👁️ 調整パネルを隠す</button>
+        </div>
+    </header>
+
+    <!-- スタート画面 -->
+    <div id="start-overlay">
+        <div class="start-card">
+            <h2 style="color:#2b7a78; margin-top:0; font-size:28px;">✊✌️🖐️ 視線でじゃんけん！</h2>
+            <p style="font-size:18px; line-height:1.6;">
+                出したい手のイラストを見つめると、<br>
+                画面いっぱいに大きく表示されます！
+            </p>
+            <p style="font-size:15px; color:#555; background:#f4f9f9; padding:10px; border-radius:12px;">
+                👈 左を見る：<strong>グー</strong><br>
+                👀 まんなかを見る：<strong>チョキ</strong><br>
+                👉 右を見る：<strong>パー</strong>
+            </p>
+            <button id="start-btn">▶️ はじめる！</button>
+        </div>
+    </div>
+
+    <!-- メイン画面 -->
+    <div id="game-area">
+        <div id="cards-row">
+            <!-- 左：グー -->
+            <div class="janken-card" id="card-rock">
+                <img class="hand-img" id="img-rock" alt="グー">
+                <div class="hand-label">グー</div>
+                <div class="dir-hint">👈 左を見る</div>
+                <div class="progress-bar" id="bar-rock"></div>
+            </div>
+
+            <!-- 真ん中：チョキ -->
+            <div class="janken-card" id="card-scissors">
+                <img class="hand-img" id="img-scissors" alt="チョキ">
+                <div class="hand-label">チョキ</div>
+                <div class="dir-hint">👀 まんなかを見る</div>
+                <div class="progress-bar" id="bar-scissors"></div>
+            </div>
+
+            <!-- 右：パー -->
+            <div class="janken-card" id="card-paper">
+                <img class="hand-img" id="img-paper" alt="パー">
+                <div class="hand-label">パー</div>
+                <div class="dir-hint">右を見る 👉</div>
+                <div class="progress-bar" id="bar-paper"></div>
+            </div>
+        </div>
+
+        <!-- 下部調整パネル -->
+        <div id="bottom-panel">
+            <div id="video-box">
+                <div id="status">カメラ準備中...</div>
+                <div id="video-container">
+                    <video id="cam-video" autoplay playsinline></video>
+                </div>
+            </div>
+
+            <div id="meter-box">
+                <div id="meter-legend">
+                    <span style="color:#d62828;">👈グー</span>
+                    <span style="color:#d97706;">✌️チョキ</span>
+                    <span style="color:#1d4ed8;">パー👉</span>
+                </div>
+                <div id="meter-wrap">
+                    <div id="zone-rock"></div>
+                    <div id="zone-paper"></div>
+                    <div id="meter-center"></div>
+                    <div id="meter-dot"></div>
+                </div>
+                <div class="calib-btns">
+                    <button class="nudge-btn" id="nudge-left">◀左寄り</button>
+                    <button id="calibrate-btn">🎯 正面リセット</button>
+                    <button class="nudge-btn" id="nudge-right">右寄り▶</button>
+                </div>
+            </div>
+
+            <div id="sliders-box">
+                <div class="s-row">
+                    <span class="lbl">👈 グー感度: <span id="val-rock">82</span></span>
+                    <input type="range" id="sens-rock" min="1" max="100" value="82">
+                </div>
+                <div class="s-row">
+                    <span class="lbl">👉 パー感度: <span id="val-paper">78</span></span>
+                    <input type="range" id="sens-paper" min="1" max="100" value="78">
+                </div>
+                <div class="s-row">
+                    <span class="lbl">⏱️ グー・パー: <span id="val-time-side">1.3</span>秒</span>
+                    <input type="range" id="hold-time-side" min="0.6" max="3.0" step="0.1" value="1.3">
+                </div>
+                <div class="s-row">
+                    <span class="lbl">⏱️ チョキ(正面): <span id="val-time-center">1.8</span>秒</span>
+                    <input type="range" id="hold-time-center" min="0.8" max="4.0" step="0.1" value="1.8">
+                </div>
+            </div>
+
+            <div id="custom-img-box">
+                <div style="font-weight:bold; color:#555;">🖼️ イラスト変更</div>
+                <div>
+                    <label class="img-upload-btn" for="up-rock">グー</label>
+                    <input type="file" id="up-rock" accept="image/*" style="display:none;">
+                    <label class="img-upload-btn" for="up-scissors">チョキ</label>
+                    <input type="file" id="up-scissors" accept="image/*" style="display:none;">
+                    <label class="img-upload-btn" for="up-paper">パー</label>
+                    <input type="file" id="up-paper" accept="image/*" style="display:none;">
+                </div>
+                <button class="reset-img-btn" id="reset-imgs-btn">元のイラストに戻す</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 決定時の拡大結果画面（テレビ出力用） -->
+    <div id="result-screen">
+        <div id="result-card">
+            <img id="result-img" alt="選んだ手">
+            <div id="result-text">グー！</div>
+        </div>
+        <button id="retry-btn">🔙 もういちどじゃんけんする</button>
+    </div>
+
+    <script>
+        // ==========================================
+        // オリジナルのクッキリ見やすいSVGイラスト（グー・チョキ・パー）
+        // ==========================================
+        const DEFAULT_SVGS = {
+            rock: "data:image/svg+xml;utf8," + encodeURIComponent(`
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+                    <circle cx="100" cy="100" r="92" fill="#ffe5e5" stroke="#ff4d4d" stroke-width="8"/>
+                    <g fill="#ffcc99" stroke="#5a3825" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+                        <path d="M55 115 C45 115 42 95 55 85 L55 72 C55 60 75 60 75 72 L75 65 C75 52 97 52 97 65 L97 65 C97 52 119 52 119 65 L119 72 C119 60 140 60 140 72 L140 110 C140 142 122 158 98 158 C72 158 55 142 55 115 Z"/>
+                        <path d="M75 72 L75 95 M97 65 L97 95 M119 72 L119 95"/>
+                        <path d="M52 102 C52 88 85 88 92 102 C96 110 85 118 68 116 C56 115 52 110 52 102 Z" fill="#ffb877"/>
+                    </g>
+                </svg>
+            `),
+            scissors: "data:image/svg+xml;utf8," + encodeURIComponent(`
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+                    <circle cx="100" cy="100" r="92" fill="#fff5d6" stroke="#ffaa00" stroke-width="8"/>
+                    <g fill="#ffcc99" stroke="#5a3825" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+                        <path d="M84 95 L66 36 C62 23 82 18 87 31 L102 88"/>
+                        <path d="M102 88 L118 31 C123 18 143 23 139 36 L120 95"/>
+                        <path d="M60 112 C52 98 66 86 84 92 L120 92 C138 92 145 106 142 122 C138 148 122 162 98 162 C74 162 62 146 60 112 Z"/>
+                        <path d="M112 96 C125 96 128 114 114 116 L104 116" fill="#ffb877"/>
+                        <path d="M126 102 C138 102 140 118 126 120 L116 120" fill="#ffb877"/>
+                        <path d="M64 114 C64 98 94 98 100 112 C104 120 90 126 76 124 C66 122 64 118 64 114 Z" fill="#ffb877"/>
+                    </g>
+                </svg>
+            `),
+            paper: "data:image/svg+xml;utf8," + encodeURIComponent(`
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+                    <circle cx="100" cy="100" r="92" fill="#e6f2ff" stroke="#2196f3" stroke-width="8"/>
+                    <g fill="#ffcc99" stroke="#5a3825" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+                        <path d="M68 105 L44 78 C36 69 49 57 58 66 L76 88 L64 42 C60 29 78 24 82 37 L93 80 L93 30 C93 17 111 17 111 30 L111 80 L122 37 C126 24 144 29 140 42 L128 86 L146 56 C153 45 168 54 161 65 L138 112 C134 145 120 162 98 162 C76 162 66 142 68 105 Z"/>
+                    </g>
+                </svg>
+            `)
+        };
+
+        let handImages = {
+            rock: localStorage.getItem('janken_img_rock') || DEFAULT_SVGS.rock,
+            scissors: localStorage.getItem('janken_img_scissors') || DEFAULT_SVGS.scissors,
+            paper: localStorage.getItem('janken_img_paper') || DEFAULT_SVGS.paper
+        };
+
+        function updateHandImagesUI() {
+            document.getElementById('img-rock').src = handImages.rock;
+            document.getElementById('img-scissors').src = handImages.scissors;
+            document.getElementById('img-paper').src = handImages.paper;
+        }
+        updateHandImagesUI();
+
+        ['rock', 'scissors', 'paper'].forEach(hand => {
+            document.getElementById(`up-${hand}`).addEventListener('change', (e) => {
+                const file = e.target.files[0];
+                if (!file || !file.type.startsWith('image/')) return;
+                const reader = new FileReader();
+                reader.onload = (ev) => {
+                    const img = new Image();
+                    img.onload = () => {
+                        const canvas = document.createElement('canvas');
+                        const max = 600;
+                        let w = img.width, h = img.height;
+                        if (w > max || h > max) {
+                            if (w > h) { h = Math.round(h * max / w); w = max; }
+                            else { w = Math.round(w * max / h); h = max; }
+                        }
+                        canvas.width = w; canvas.height = h;
+                        canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+                        const dataUrl = canvas.toDataURL('image/png');
+                        handImages[hand] = dataUrl;
+                        try { localStorage.setItem(`janken_img_${hand}`, dataUrl); } catch (err) {}
+                        updateHandImagesUI();
+                    };
+                    img.src = ev.target.result;
+                };
+                reader.readAsDataURL(file);
+            });
+        });
+
+        document.getElementById('reset-imgs-btn').addEventListener('click', () => {
+            ['rock', 'scissors', 'paper'].forEach(hand => {
+                localStorage.removeItem(`janken_img_${hand}`);
+                handImages[hand] = DEFAULT_SVGS[hand];
+            });
+            updateHandImagesUI();
+        });
+
+        // ==========================================
+        // 効果音＆音声読み上げ
+        // ==========================================
+        let soundEnabled = true;
+        const soundBtn = document.getElementById('sound-toggle-btn');
+        soundBtn.addEventListener('click', () => {
+            soundEnabled = !soundEnabled;
+            soundBtn.textContent = soundEnabled ? "🔊 音声ON" : "🔇 音声OFF";
+        });
+
+        function playFanfareAndVoice(word) {
+            if (!soundEnabled) return;
+            try {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                const ctx = new AudioCtx();
+                const notes = [523.25, 659.25, 783.99, 1046.50];
+                notes.forEach((freq, idx) => {
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    osc.type = 'triangle';
+                    osc.frequency.value = freq;
+                    gain.gain.setValueAtTime(0.18, ctx.currentTime + idx * 0.08);
+                    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.08 + 0.35);
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start(ctx.currentTime + idx * 0.08);
+                    osc.stop(ctx.currentTime + idx * 0.08 + 0.36);
+                });
+            } catch (e) {}
+
+            if ('speechSynthesis' in window) {
+                window.speechSynthesis.cancel();
+                const utter = new SpeechSynthesisUtterance(word);
+                utter.lang = 'ja-JP';
+                utter.rate = 1.05;
+                utter.pitch = 1.2;
+                window.speechSynthesis.speak(utter);
+            }
+        }
+
+        // ==========================================
+        // UI操作・感度設定
+        // ==========================================
+        const tvModeBtn = document.getElementById('tv-mode-btn');
+        tvModeBtn.addEventListener('click', () => {
+            document.body.classList.toggle('tv-mode');
+            const isTv = document.body.classList.contains('tv-mode');
+            tvModeBtn.textContent = isTv ? "⚙️ 調整パネルを表示" : "👁️ 調整パネルを隠す";
+        });
+
+        let isPaused = false;
+        const pauseBtn = document.getElementById('pause-btn');
+        function togglePause() {
+            isPaused = !isPaused;
+            if (isPaused) {
+                pauseBtn.textContent = "⏸️ 待機中（スペースで再開）";
+                pauseBtn.className = "top-btn paused";
+                resetProgress();
+            } else {
+                pauseBtn.textContent = "🟢 じゃんけん受付中";
+                pauseBtn.className = "top-btn active";
+            }
+        }
+        pauseBtn.addEventListener('click', togglePause);
+
+        let sensRock = parseInt(localStorage.getItem('jk2_sens_rock') || "82", 10);
+        let sensPaper = parseInt(localStorage.getItem('jk2_sens_paper') || "78", 10);
+        let holdSideSec = parseFloat(localStorage.getItem('jk2_hold_side') || "1.3");
+        let holdCenterSec = parseFloat(localStorage.getItem('jk2_hold_center') || "1.8");
+
+        const slRock = document.getElementById('sens-rock');
+        const slPaper = document.getElementById('sens-paper');
+        const slTimeSide = document.getElementById('hold-time-side');
+        const slTimeCenter = document.getElementById('hold-time-center');
+
+        slRock.value = sensRock; document.getElementById('val-rock').textContent = sensRock;
+        slPaper.value = sensPaper; document.getElementById('val-paper').textContent = sensPaper;
+        slTimeSide.value = holdSideSec; document.getElementById('val-time-side').textContent = holdSideSec.toFixed(1);
+        slTimeCenter.value = holdCenterSec; document.getElementById('val-time-center').textContent = holdCenterSec.toFixed(1);
+
+        slRock.addEventListener('input', (e) => {
+            sensRock = parseInt(e.target.value, 10);
+            document.getElementById('val-rock').textContent = sensRock;
+            localStorage.setItem('jk2_sens_rock', sensRock);
+        });
+        slPaper.addEventListener('input', (e) => {
+            sensPaper = parseInt(e.target.value, 10);
+            document.getElementById('val-paper').textContent = sensPaper;
+            localStorage.setItem('jk2_sens_paper', sensPaper);
+        });
+        slTimeSide.addEventListener('input', (e) => {
+            holdSideSec = parseFloat(e.target.value);
+            document.getElementById('val-time-side').textContent = holdSideSec.toFixed(1);
+            localStorage.setItem('jk2_hold_side', holdSideSec);
+        });
+        slTimeCenter.addEventListener('input', (e) => {
+            holdCenterSec = parseFloat(e.target.value);
+            document.getElementById('val-time-center').textContent = holdCenterSec.toFixed(1);
+            localStorage.setItem('jk2_hold_center', holdCenterSec);
+        });
+
+        function sensToThreshX(sens) {
+            return (102 - sens) * 0.0008;
+        }
+
+        // ==========================================
+        // 視線トラッキング＆じゃんけん決定ロジック
+        // ==========================================
+        const camVideo = document.getElementById('cam-video');
+        const statusEl = document.getElementById('status');
+        const meterDot = document.getElementById('meter-dot');
+        const zoneRockEl = document.getElementById('zone-rock');
+        const zonePaperEl = document.getElementById('zone-paper');
+
+        const cards = {
+            rock: document.getElementById('card-rock'),
+            scissors: document.getElementById('card-scissors'),
+            paper: document.getElementById('card-paper')
+        };
+        const bars = {
+            rock: document.getElementById('bar-rock'),
+            scissors: document.getElementById('bar-scissors'),
+            paper: document.getElementById('bar-paper')
+        };
+
+        let centerX = 0.0;
+        let hasCalibrated = false;
+        let latestX = 0.0;
+
+        let progress = { rock: 0, scissors: 0, paper: 0 };
+        let isResultShown = false;
+        let graceUntil = 0;
+        let lastFrameTime = Date.now();
+
+        document.getElementById('calibrate-btn').addEventListener('click', () => {
+            centerX = latestX;
+            hasCalibrated = true;
+            resetProgress();
+            statusEl.textContent = "✅ 正面をリセットしました！";
+        });
+        document.getElementById('nudge-left').addEventListener('click', () => {
+            centerX -= 0.008;
+            resetProgress();
+        });
+        document.getElementById('nudge-right').addEventListener('click', () => {
+            centerX += 0.008;
+            resetProgress();
+        });
+
+        function resetProgress() {
+            progress = { rock: 0, scissors: 0, paper: 0 };
+            ['rock', 'scissors', 'paper'].forEach(k => {
+                cards[k].classList.remove('gazing');
+                bars[k].style.height = '0%';
+            });
+        }
+
+        function showResult(hand) {
+            isResultShown = true;
+            const info = {
+                rock: { text: "グー！", color: "#d62828", cls: "res-rock" },
+                scissors: { text: "チョキ！", color: "#d97706", cls: "res-scissors" },
+                paper: { text: "パー！", color: "#1d4ed8", cls: "res-paper" }
+            }[hand];
+
+            const resScreen = document.getElementById('result-screen');
+            const resCard = document.getElementById('result-card');
+            const resImg = document.getElementById('result-img');
+            const resText = document.getElementById('result-text');
+
+            resScreen.className = info.cls;
+            resCard.style.borderColor = info.color;
+            resImg.src = handImages[hand];
+            resText.textContent = info.text;
+            resText.style.color = info.color;
+
+            resCard.style.animation = 'none';
+            resCard.offsetHeight;
+            resCard.style.animation = 'popIn 0.45s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards';
+
+            resScreen.style.display = 'flex';
+            playFanfareAndVoice(info.text);
+        }
+
+        function closeResult() {
+            document.getElementById('result-screen').style.display = 'none';
+            isResultShown = false;
+            resetProgress();
+            graceUntil = Date.now() + 900;
+        }
+
+        document.getElementById('retry-btn').addEventListener('click', closeResult);
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'Space') {
+                e.preventDefault();
+                if (isResultShown) closeResult();
+                else togglePause();
+            }
+        });
+
+        document.getElementById('start-btn').addEventListener('click', async () => {
+            if ('speechSynthesis' in window) {
+                const dummy = new SpeechSynthesisUtterance('');
+                window.speechSynthesis.speak(dummy);
+            }
+            document.getElementById('start-overlay').style.display = 'none';
+            graceUntil = Date.now() + 1000;
+            await startCamera();
+        });
+
+        async function startCamera() {
+            const faceMesh = new FaceMesh({locateFile: (file) => {
+                return `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`;
+            }});
+            faceMesh.setOptions({
+                maxNumFaces: 1,
+                refineLandmarks: true,
+                minDetectionConfidence: 0.5,
+                minTrackingConfidence: 0.5
+            });
+            faceMesh.onResults(onResults);
+
+            const camera = new Camera(camVideo, {
+                onFrame: async () => {
+                    await faceMesh.send({image: camVideo});
+                },
+                width: 320,
+                height: 240
+            });
+            camera.start();
+        }
+
+        function onResults(results) {
+            const now = Date.now();
+            const dt = now - lastFrameTime;
+            lastFrameTime = now;
+
+            if (isResultShown) return;
+
+            if (results.multiFaceLandmarks && results.multiFaceLandmarks.length > 0) {
+                const lm = results.multiFaceLandmarks[0];
+
+                // 左右の視線＋顔の向き（プラス＝左、マイナス＝右）
+                const rightEyeX = (lm[468].x - lm[33].x) / (lm[133].x - lm[33].x);
+                const leftEyeX = (lm[473].x - lm[362].x) / (lm[263].x - lm[362].x);
+                const eyeScoreX = ((rightEyeX + leftEyeX) / 2) - 0.5;
+
+                const faceWidth = lm[454].x - lm[234].x;
+                const noseRatioX = (lm[1].x - lm[234].x) / faceWidth;
+                const headScoreX = (noseRatioX - 0.5) * 0.7;
+
+                const rawX = eyeScoreX + headScoreX;
+                latestX = latestX * 0.55 + rawX * 0.45;
+
+                if (!hasCalibrated) {
+                    centerX = latestX;
+                    hasCalibrated = true;
+                }
+
+                const diffX = latestX - centerX;
+                const thLeft = sensToThreshX(sensRock);
+                const thRight = sensToThreshX(sensPaper);
+
+                // メーターのゾーン幅とドット位置を更新
+                const scaleX = 0.06;
+                const leftZonePct = Math.max(8, Math.min(46, 50 - (thLeft / scaleX) * 45));
+                const rightZonePct = Math.max(8, Math.min(46, 50 - (thRight / scaleX) * 45));
+                zoneRockEl.style.width = leftZonePct + '%';
+                zonePaperEl.style.width = rightZonePct + '%';
+
+                const dotX = Math.max(4, Math.min(96, 50 - (diffX / scaleX) * 45));
+                meterDot.style.left = dotX + '%';
+
+                if (isPaused) {
+                    statusEl.textContent = "⏸️ 待機中（スペースキーで開始）";
+                    return;
+                }
+                if (now < graceUntil) return;
+
+                // 左＝グー、右＝パー、その間（正面）＝チョキ
+                let detected = 'scissors';
+                if (diffX > thLeft) {
+                    detected = 'rock';
+                    statusEl.textContent = "👈 グー（左）を見ています";
+                } else if (diffX < -thRight) {
+                    detected = 'paper';
+                    statusEl.textContent = "👉 パー（右）を見ています";
+                } else {
+                    detected = 'scissors';
+                    statusEl.textContent = "✌️ チョキ（正面）を見ています";
+                }
+
+                // それぞれの決定時間に合わせてゲージを増減
+                ['rock', 'scissors', 'paper'].forEach(hand => {
+                    const holdMs = (hand === 'scissors' ? holdCenterSec : holdSideSec) * 1000;
+                    const inc = (dt / holdMs) * 100;
+                    const dec = inc * 0.65;
+
+                    if (detected === hand) {
+                        progress[hand] = Math.min(100, progress[hand] + inc);
+                        cards[hand].classList.add('gazing');
+                    } else {
+                        progress[hand] = Math.max(0, progress[hand] - dec * 1.5);
+                        cards[hand].classList.remove('gazing');
+                    }
+                    bars[hand].style.height = progress[hand] + '%';
+                });
+
+                if (progress.rock >= 100) showResult('rock');
+                else if (progress.scissors >= 100) showResult('scissors');
+                else if (progress.paper >= 100) showResult('paper');
+
+            } else {
+                statusEl.textContent = "⚠️ 顔が見つかりません";
+            }
+        }
+    </script>
+</body>
+</html>
